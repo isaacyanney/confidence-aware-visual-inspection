@@ -1,0 +1,27 @@
+name: Inspection pilot smoke test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.pilot -t inspection-pilot:test .
+      - name: Run actual model and exercise the workbench API
+        run: |
+          set -e
+          docker run -d --name inspection-pilot -p 127.0.0.1:8000:8000 inspection-pilot:test
+          trap 'docker logs inspection-pilot; docker rm -f inspection-pilot' EXIT
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/pilot/info > info.json
+          python -c "import json; d=json.load(open('info.json')); assert d['mode']=='synthetic-cnn'"
+          curl -fsS http://127.0.0.1:8000/ | grep -q 'Inspection Workbench'
+          curl -fsS http://127.0.0.1:8000/pilot/sample/0 -o sample.png
+          curl -fsS -F 'file=@sample.png;type=image/png' http://127.0.0.1:8000/predict > prediction.json
+          python -c "import json; d=json.load(open('prediction.json')); assert len(d['scores'])==6 and d['request_id']"

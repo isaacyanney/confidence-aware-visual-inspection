@@ -1,0 +1,18 @@
+VISUAL INSPECTION WORKBENCH | Private pilot
+
+1. Unzip the folder and open Terminal in it on your Mac.
+2. With Docker running, enter:
+
+   docker build -f Dockerfile.pilot -t visual-inspection:pilot .
+   docker run --rm -p 127.0.0.1:8000:8000 visual-inspection:pilot
+
+3. Open http://127.0.0.1:8000/ in your browser.
+4. Click "Try next synthetic sample". Try several samples to see both routing
+   outcomes. Choose your assessment, click "Record review", and export the CSV.
+
+No Docker? See docs/pilot.md for the Python instructions. This archive includes
+the tested model weights and held-out synthetic evaluation in artifacts/.
+
+This is not a production inspection tool. Scores are not calibrated and the
+model has only seen synthetic steel textures. Do not use it to release parts.
+Keep this pilot on localhost or behind access controls on a private server.

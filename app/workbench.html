@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inspection Workbench · Visual Quality Pilot</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--panel:#17242e;--line:#354754;--ink:#f2f7fa;--muted:#b5c5ce;--accent:#94f3d9;--warn:#ffd090}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{width:min(1040px,100%);margin:auto;padding:32px clamp(16px,5vw,48px) 48px}
+h1{font-size:clamp(2rem,6vw,3.8rem);letter-spacing:-.05em;line-height:1.04;margin:.25em 0}
+h2{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;color:var(--muted)}
+.kicker{color:var(--accent);font:700 .8rem/1.6 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.14em}
+.notice{border-left:3px solid var(--warn);padding:.6rem 1rem;margin:22px 0;color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;min-width:0}
+.full{margin-top:16px}
+button,input,select{font:inherit}
+button,select{border:1px solid var(--line);border-radius:8px;background:#1f313e;color:var(--ink);padding:.55rem .75rem}
+button{cursor:pointer}button:disabled,select:disabled{opacity:.5;cursor:default}
+.primary{color:#10251f;background:var(--accent);font-weight:750;border-color:transparent}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.75rem 0}
+input[type=file]{max-width:100%;margin:.5rem 0;color:var(--muted)}
+.preview{margin:12px 0;max-width:100%;width:100%;height:220px;object-fit:contain;background:#101820;border-radius:8px;image-rendering:auto}
+#prediction{font-size:1.45rem;font-weight:720;color:var(--ink)}
+#decision{color:var(--warn);font-weight:700}
+#scores{list-style:none;padding:0}
+#scores li{display:grid;grid-template-columns:minmax(105px,1fr) 1fr 54px;gap:8px;align-items:center;font-size:.81rem}
+meter{width:100%;accent-color:var(--accent)}
+.small{font-size:.85rem;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{text-align:left;padding:.45rem;border-bottom:1px solid var(--line)}
+.table{overflow:auto}
+@media(max-width:720px){.grid{grid-template-columns:1fr} .card{padding:16px}}
+</style>
+</head>
+<body><main>
+<header>
+<div class="kicker">Visual quality pilot / 01</div>
+<h1>Inspection Workbench</h1>
+<p>Inspect a surface image. See what the model suggests, and record what you decide.</p>
+<div class="notice"><strong>Experimental only.</strong> Trained on synthetic steel textures. Scores are not calibrated probabilities. Never use this pilot to clear a real part for production.</div>
+<p id="model" class="small" role="status">Connecting to model…</p>
+</header>
+<div class="grid">
+<section class="card">
+<h2>01 / Inspect an image</h2>
+<label for="file">JPEG or PNG · up to 5 MiB and 12 megapixels</label>
+<input id="file" type="file" accept="image/png,image/jpeg">
+<div class="controls">
+<button class="primary" id="inspect" disabled>Inspect image</button>
+<button id="sample" disabled>Try next synthetic sample</button>
+</div>
+<img id="preview" class="preview" alt="Surface image being reviewed" hidden>
+<p id="sample-label" class="small"></p>
+<p id="status" role="status"></p>
+</section>
+<section class="card" aria-labelledby="outcome">
+<h2 id="outcome">02 / Review the result</h2>
+<p id="intro">Run an inspection to see the suggestion and all six class scores.</p>
+<div id="result" hidden>
+<div id="decision"></div>
+<div id="prediction"></div>
+<p class="small" id="trace"></p>
+<ul id="scores"></ul>
+<label for="verdict">Your assessment</label>
+<div class="controls"><select id="verdict"></select><button id="save">Record review</button></div>
+<p class="small" id="record-status" role="status"></p>
+</div>
+</section>
+</div>
+<section class="card full">
+<h2>03 / Review journal</h2>
+<p class="small">Stored on this browser only. Source images and filenames are not retained by the journal. Uploaded images go to this app's server for inference.</p>
+<div class="controls"><button id="export" disabled>Export CSV</button></div>
+<div class="table"><table><thead><tr><th>Time</th><th>Suggestion</th><th>Score</th><th>Routing</th><th>Human review</th></tr></thead><tbody id="journal"></tbody></table></div>
+</section>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const label = value => String(value).replaceAll("_", " ");
+const pct = n => (n * 100).toFixed(1) + "%";
+const key = "visual-inspection-pilot-v1";
+let records = [];
+let info, current, chosen, previewUrl, sampleIndex = 0, busy = false;
+try {
+  const saved = JSON.parse(localStorage.getItem(key) || "[]");
+  if (Array.isArray(saved)) records = saved.filter(row => row && typeof row === "object");
+} catch { /* The journal still works in memory when storage is disabled. */ }
+
+function journal() {
+  const body = el("journal");
+  body.replaceChildren();
+  for (const row of records.slice(0, 25)) {
+    const tr = body.insertRow();
+    for (const val of [new Date(row.time).toLocaleString(), label(row.prediction),
+      pct(row.score), label(row.routing), label(row.verdict)]) tr.insertCell().textContent = val;
+  }
+  if (!records.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = 5;
+    cell.textContent = "No recorded reviews yet.";
+  }
+  el("export").disabled = !records.length;
+}
+function buttons() {
+  el("file").disabled = busy;
+  el("inspect").disabled = busy || !chosen || info?.mode !== "synthetic-cnn";
+  el("sample").disabled = busy || info?.mode !== "synthetic-cnn";
+}
+function clearResult() {
+  current = null;
+  el("result").hidden = true;
+  el("intro").hidden = false;
+  el("record-status").textContent = "";
+  el("preview").hidden = true;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+}
+async function inspect(file, sampleLabel) {
+  clearResult();
+  el("sample-label").textContent = sampleLabel ? "Synthetic sample label: " + label(sampleLabel) : "";
+  el("status").textContent = "Running inspection…";
+  const request = new FormData();
+  request.append("file", file, "inspection-image");
+  const res = await fetch("/predict", {method:"POST", body:request, signal:AbortSignal.timeout(30000)});
+  const data = await res.json();
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Inspection failed.");
+  previewUrl = URL.createObjectURL(file);
+  el("preview").src = previewUrl;
+  el("preview").hidden = false;
+  current = data;
+  el("decision").textContent = data.decision === "review_required" ?
+    "Review required · below threshold" : "Above threshold · still verify";
+  el("prediction").textContent = label(data.predicted_class) + " · " + pct(data.confidence);
+  el("trace").textContent = "Request " + data.request_id + " · " + data.inference_ms + " ms";
+  const list = el("scores");
+  list.replaceChildren();
+  for (const [name, score] of Object.entries(data.scores).sort((a,b) => b[1] - a[1])) {
+    const line = document.createElement("li"), nameEl = document.createElement("span");
+    const meter = document.createElement("meter"), value = document.createElement("span");
+    nameEl.textContent = label(name);
+    meter.min = 0; meter.max = 1; meter.value = score;
+    meter.setAttribute("aria-label", label(name));
+    value.textContent = pct(score);
+    line.append(nameEl, meter, value); list.append(line);
+  }
+  el("verdict").selectedIndex = 0;
+  el("save").disabled = true;
+  el("intro").hidden = true;
+  el("result").hidden = false;
+  el("status").textContent = "Inspection complete.";
+}
+async function run(action) {
+  if (busy) return;
+  busy = true; buttons();
+  try { await action(); }
+  catch (error) { clearResult(); el("status").textContent = error.message || "Inspection failed."; }
+  finally { busy = false; buttons(); }
+}
+el("file").addEventListener("change", e => {
+  chosen = e.target.files[0]; clearResult();
+  el("sample-label").textContent = "";
+  el("status").textContent = chosen ? "Ready to inspect." : "";
+  buttons();
+});
+el("inspect").onclick = () => run(() => inspect(chosen, null));
+el("sample").onclick = () => run(async () => {
+  const idx = sampleIndex++ % info.classes.length;
+  const res = await fetch("/pilot/sample/" + idx, {signal:AbortSignal.timeout(15000)});
+  if (!res.ok) throw new Error("Sample unavailable.");
+  await inspect(await res.blob(), info.classes[idx]);
+});
+el("verdict").onchange = () => { el("save").disabled = !el("verdict").value; };
+el("save").onclick = () => {
+  if (!current || !el("verdict").value) return;
+  records.unshift({time:new Date().toISOString(), request_id:current.request_id,
+    model_id:info.model_id, prediction:current.predicted_class, score:current.confidence,
+    threshold:info.review_threshold, routing:current.decision, verdict:el("verdict").value});
+  records = records.slice(0, 500);
+  let storage = true;
+  try {localStorage.setItem(key, JSON.stringify(records));} catch {storage = false;}
+  current = null; el("save").disabled = true; el("verdict").selectedIndex = 0;
+  el("record-status").textContent = storage ? "Review saved to this browser." :
+    "Review recorded for this session only. Export before closing.";
+  journal();
+};
+el("export").onclick = () => {
+  const cols = ["time","request_id","model_id","prediction","score","threshold","routing","verdict"];
+  const csv = value => {
+    let v = String(value ?? "");
+    if (/^[=+\-@\t\r\n]/.test(v)) v = "'" + v;
+    return '"' + v.replaceAll('"','""') + '"';
+  };
+  const lines = [cols.join(","), ...records.map(row => cols.map(col => csv(row[col])).join(","))];
+  const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], {type:"text/csv"}));
+  const link = document.createElement("a");
+  link.href = url; link.download = "inspection-reviews.csv"; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+journal();
+(async () => {
+  try {
+    const res = await fetch("/pilot/info", {signal:AbortSignal.timeout(15000)});
+    if (!res.ok) throw new Error();
+    info = await res.json();
+    el("model").textContent = info.mode === "synthetic-cnn" ?
+      "Model " + info.model_id + " · review threshold " + pct(info.review_threshold) :
+      "No CNN loaded. Start with Dockerfile.pilot or configure the pilot checkpoint.";
+    for (const value of ["", ...info.classes, "no_defect_visible", "other_or_uncertain"]) {
+      const opt = document.createElement("option");
+      opt.value = value; opt.textContent = value ? label(value) : "Select your assessment";
+      el("verdict").append(opt);
+    }
+    buttons();
+  } catch { el("model").textContent = "Model unavailable. Check the service and reload."; }
+})();
+</script>
+</body></html>

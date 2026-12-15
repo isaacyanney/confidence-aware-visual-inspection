@@ -87,3 +87,9 @@ docs/                architecture and model-card notes
 2. Compare the small CNN with a transfer-learning baseline.
 3. Version the checkpoint and preprocessing contract together.
 4. Add drift monitoring before considering any operational use.
+
+## Operator pilot
+
+See [Run the Visual Inspection Workbench](docs/pilot.md) for a private,
+Docker-ready pilot using the trained experimental CNN, operator review,
+and CSV export.
